@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Solenoid Magnetic Field Simulation</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#080818;color:#ccc;font-family:'Segoe UI',Arial,sans-serif;display:flex;flex-direction:column;align-items:center;padding:8px;overflow-x:hidden}
+h1{color:#aaccff;font-size:1.15em;margin-bottom:8px;text-align:center}
+#canvas{border:2px solid #2a3a5c;border-radius:10px;background:#0a0a1e;max-width:100%;touch-action:none;display:block}
+.ctrls{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;justify-content:center;max-width:900px;width:100%}
+.p{background:#10102a;border:1px solid #2a3a5c;border-radius:8px;padding:8px 10px;flex:1 1 155px;min-width:148px}
+.pt{font-size:.7em;color:#6688aa;text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.pv{font-size:.95em;color:#aaddff;font-weight:bold}
+button{background:#182848;color:#bbccee;border:1px solid #3a4a6a;padding:5px 9px;border-radius:4px;cursor:pointer;font-size:.78em;margin:2px 1px;transition:.2s}
+button:hover{background:#2a4a6a}
+button.on{background:#1a5a3a;border-color:#3a8a5a;color:#aaffcc}
+button.iron-on{background:#6a4a1a;border-color:#aa7a3a;color:#ffddaa}
+input[type=range]{width:100%;margin:3px 0;accent-color:#4488cc}
+.ht{font-size:.65em;color:#556677;margin-top:3px;line-height:1.3}
+.pp{border-color:#2a5a2a!important}
+.pp .pv{color:#55ff88}
+.pi{border-color:#5a4a2a!important}
+</style>
+</head>
+<body>
+<h1>🧲 Solenoid Magnetic Field Simulation</h1>
+<canvas id="canvas" width="800" height="520"></canvas>
+<div class="ctrls">
+  <div class="p">
+    <div class="pt">Current (I)</div>
+    <div class="pv" id="dI">1.0 A</div>
+    <input type="range" id="sI" min="0.5" max="5" step="0.1" value="1">
+  </div>
+  <div class="p">
+    <div class="pt">Toggle Field Lines</div>
+    <button id="bIn" class="on" onclick="togIn()">🔵 Inside ✓</button>
+    <button id="bOut" class="on" onclick="togOut()">🟠 Outside ✓</button>
+  </div>
+  <div class="p">
+    <div class="pt">Add Turns (same n)</div>
+    <button onclick="chgSeg(1)">＋ Longer</button>
+    <button onclick="chgSeg(-1)">－ Shorter</button>
+    <div class="ht">Solenoid longer, n same ⇒ <b style="color:#6cf">B unchanged!</b></div>
+  </div>
+  <div class="p">
+    <div class="pt">Change Density (n)</div>
+    <button onclick="chgDen(1)">＋ Increase n</button>
+    <button onclick="chgDen(-1)">－ Decrease n</button>
+    <div class="ht">More turns/m ⇒ <b style="color:#fc6">B changes!</b></div>
+  </div>
+  <div class="p pi">
+    <div class="pt">🪨 Soft Iron Core</div>
+    <button id="bIron" onclick="togIron()">Insert Core</button>
+    <div class="ht">μᵣ ≈ 500 for soft iron.<br>B becomes <b style="color:#ffaa44">much stronger!</b></div>
+    <div class="pv" id="dIron" style="margin-top:3px;font-size:.82em;color:#887755">Core: Not inserted</div>
+  </div>
+  <div class="p pp">
+    <div class="pt">🔍 Probe — drag the green dot!</div>
+    <div class="pv" id="dPB">B = —</div>
+    <div class="ht" id="dPP"></div>
+  </div>
+  <div class="p">
+    <div class="pt">Solenoid Info</div>
+    <div id="dInfo" style="font-size:.82em;line-height:1.6"></div>
+  </div>
+</div>
+
+<script>
+const C=document.getElementById('canvas'),X=C.getContext('2d'),W=800,H=520,CX=400,CY=268,SR=42;
+const MU0=4*Math.PI*1e-7,PX2M=1e-4,MU_R=500;
+let seg=5,cps=2,cur=1,showIn=true,showOut=true,ironCore=false;
+let pX=630,pY=140,drag=false;
+const SP=50;
+
+function nSI(){return cps*200}
+function tN(){return seg*cps}
+function solW(){return seg*SP}
+function LX(){return CX-solW()/2}
+function RX(){return CX+solW()/2}
+function muEff(){return ironCore?MU_R:1}
+function Bi(){return MU0*muEff()*nSI()*cur}
+function mom(){const r=SR*PX2M;return muEff()*tN()*cur*Math.PI*r*r}
+
+function Bat(px,py){
+  const l=LX(),r=RX();
+  if(px>l+3&&px<r-3&&Math.abs(py-CY)<SR-3){const b=Bi();return{x:b,y:0,m:b,ins:true}}
+  const m=mom(),dx=(px-CX)*PX2M,dy=(py-CY)*PX2M,r2=dx*dx+dy*dy,rv=Math.sqrt(r2);
+  if(rv<3*PX2M){const b=Bi();return{x:b,y:0,m:b,ins:false}}
+  const r5=r2*r2*rv,k=MU0/(4*Math.PI);
+  const bx=k*m*(2*dx*dx-dy*dy)/r5,by=k*m*3*dx*dy/r5;
+  return{x:bx,y:by,m:Math.sqrt(bx*bx+by*by),ins:false}
+}
+
+function draw(){
+  X.clearRect(0,0,W,H);
+  const g=X.createRadialGradient(CX,CY,30,CX,CY,500);
+  g.addColorStop(0,'#0e0e28');g.addColorStop(1,'#060610');
+  X.fillStyle=g;X.fillRect(0,0,W,H);
+  const l=LX(),r=RX();
+  if(showOut)drawExt(l,r);
+  if(ironCore)drawIronCore(l,r);
+  if(showIn)drawInt(l,r);
+  drawSol(l,r);drawPoles(l,r);drawProbe();drawHUD(l,r);updateUI();
+}
+
+/* Iron core visual */
+function drawIronCore(l,r){
+  const coreH=SR*1.3,coreW=r-l-8,cx=l+4,cy=CY-coreH/2;
+  /* Metallic gradient */
+  const grd=X.createLinearGradient(cx,cy,cx,cy+coreH);
+  grd.addColorStop(0,'#8a8a9a');
+  grd.addColorStop(0.15,'#a0a0b0');
+  grd.addColorStop(0.4,'#b8b8c8');
+  grd.addColorStop(0.5,'#c4c4d4');
+  grd.addColorStop(0.6,'#b8b8c8');
+  grd.addColorStop(0.85,'#a0a0b0');
+  grd.addColorStop(1,'#8a8a9a');
+  X.fillStyle=grd;
+  X.beginPath();
+  const rr=5;
+  X.moveTo(cx+rr,cy);X.arcTo(cx+coreW,cy,cx+coreW,cy+coreH,rr);
+  X.arcTo(cx+coreW,cy+coreH,cx,cy+coreH,rr);X.arcTo(cx,cy+coreH,cx,cy,rr);
+  X.arcTo(cx,cy,cx+coreW,cy,rr);X.closePath();X.fill();
+  X.strokeStyle='rgba(60,60,80,.7)';X.lineWidth=1.5;X.stroke();
+
+  /* Cross-hatch pattern for metallic look */
+  X.save();
+  X.beginPath();
+  X.moveTo(cx+rr,cy);X.arcTo(cx+coreW,cy,cx+coreW,cy+coreH,rr);
+  X.arcTo(cx+coreW,cy+coreH,cx,cy+coreH,rr);X.arcTo(cx,cy+coreH,cx,cy,rr);
+  X.arcTo(cx,cy,cx+coreW,cy,rr);X.closePath();X.clip();
+  X.strokeStyle='rgba(70,70,90,.15)';X.lineWidth=1;
+  for(let i=-20;i<coreW+coreH;i+=6){
+    X.beginPath();X.moveTo(cx+i,cy);X.lineTo(cx+i-coreH,cy+coreH);X.stroke();
+  }
+  X.restore();
+
+  /* Label */
+  X.fillStyle='rgba(40,35,25,.75)';X.font='bold 11px Arial';X.textAlign='center';
+  X.fillText('SOFT IRON CORE',CX,CY+2);
+  X.fillStyle='rgba(255,220,150,.55)';X.font='bold 10px Arial';
+  X.fillText('SOFT IRON CORE',CX,CY+1);
+}
+
+/* Solenoid body */
+function drawSol(l,r){
+  const len=r-l,tot=tN(),sp=len/tot;
+  X.fillStyle=ironCore?'rgba(30,28,20,0.35)':'rgba(25,30,55,0.55)';
+  X.strokeStyle=ironCore?'#5a4a3a':'#3a4a6a';X.lineWidth=1.5;
+  rr(l,CY-SR,len,SR*2,6);
+  const a=Math.max(.25,1-tot*.012);
+  X.strokeStyle=`rgba(220,160,50,${a})`;X.lineWidth=Math.max(.7,2.5-tot*.02);
+  for(let i=0;i<=tot;i++){const x=l+i*sp;X.beginPath();X.ellipse(x,CY,Math.min(3.5,sp*.3),SR+5,0,0,Math.PI*2);X.stroke()}
+  X.fillStyle='rgba(255,200,80,.65)';X.font='12px monospace';X.textAlign='center';
+  const st=Math.max(1,Math.floor(tot/10));
+  for(let i=0;i<tot;i+=st){
+    const x=l+(i+.5)*sp;
+    X.fillText('✕',x,CY-SR-9);
+    X.beginPath();X.arc(x,CY+SR+11,2.5,0,Math.PI*2);X.fill();
+  }
+  X.font='10px Arial';X.fillStyle='#998855';
+  X.fillText('I ✕ into page',CX,CY-SR-21);
+  X.fillText('I • out of page',CX,CY+SR+25);
+}
+function rr(x,y,w,h,r){X.beginPath();X.moveTo(x+r,y);X.arcTo(x+w,y,x+w,y+h,r);X.arcTo(x+w,y+h,x,y+h,r);X.arcTo(x,y+h,x,y,r);X.arcTo(x,y,x+w,y,r);X.closePath();X.fill();X.stroke()}
+
+/* Pole labels */
+function drawPoles(l,r){
+  X.font='bold 24px Arial';X.textAlign='center';
+  const glow=ironCore?.2:.12;
+  X.fillStyle=`rgba(255,50,50,${glow})`;X.beginPath();X.arc(l-24,CY,17,0,Math.PI*2);X.fill();
+  X.fillStyle='#ff4444';X.fillText('S',l-24,CY+8);
+  X.fillStyle=`rgba(50,100,255,${glow})`;X.beginPath();X.arc(r+24,CY,17,0,Math.PI*2);X.fill();
+  X.fillStyle='#4488ff';X.fillText('N',r+24,CY+8);
+}
+
+/* Inside field */
+function drawInt(l,r){
+  const effB=muEff()*nSI()*cur,ref=1200*5,rat0=Math.min(1,nSI()*cur/ref);
+  const ratCore=ironCore?1:0;
+  const nl=Math.max(3,Math.min(9,Math.round(3+6*rat0)+(ironCore?2:0)));
+  const usH=SR*1.5,sp=usH/(nl+1);
+  const int_=Math.min(1,.3+.7*rat0+(ironCore?.25:0));
+  const lw=1.5+rat0*1.5+(ironCore?1:0);
+  const col=ironCore?[100,220,255]:[50,170,255];
+  const colH=ironCore?[140,240,255]:[70,190,255];
+  const colA=ironCore?[150,255,255]:[100,220,255];
+
+  X.save();X.beginPath();X.rect(l+1,CY-SR+1,r-l-2,SR*2-2);X.clip();
+  for(let i=1;i<=nl;i++){
+    const y=CY-usH/2+i*sp;
+    /* glow */
+    X.strokeStyle=`rgba(${col[0]},${col[1]},${col[2]},${int_*.12})`;X.lineWidth=lw+5+(ironCore?3:0);
+    X.beginPath();X.moveTo(l,y);X.lineTo(r,y);X.stroke();
+    /* main line */
+    X.strokeStyle=`rgba(${colH[0]},${colH[1]},${colH[2]},${int_})`;X.lineWidth=lw;
+    X.beginPath();X.moveTo(l,y);X.lineTo(r,y);X.stroke();
+    /* arrows */
+    const ac=Math.max(1,Math.ceil((r-l)/110));
+    for(let j=0;j<ac;j++){const ax=l+(j+.5)*(r-l)/ac;arw(ax,y,0,`rgba(${colA[0]},${colA[1]},${colA[2]},${int_})`,7+rat0*3+(ironCore?2:0))}
+  }
+  X.restore();
+
+  /* If iron core, draw amplification sparkles */
+  if(ironCore){
+    X.save();X.beginPath();X.rect(l+1,CY-SR+1,r-l-2,SR*2-2);X.clip();
+    const t=Date.now()*.001;
+    for(let i=0;i<12;i++){
+      const sx=l+10+((i*73+t*40)%(r-l-20));
+      const sy=CY-SR*.6+((i*47+t*25)%(SR*1.2));
+      const sz=2+Math.sin(t*3+i)*1.5;
+      X.fillStyle=`rgba(200,230,255,${.15+.1*Math.sin(t*4+i)})`;
+      X.beginPath();X.arc(sx,sy,sz,0,Math.PI*2);X.fill();
+    }
+    X.restore();
+  }
+}
+
+/* Outside field */
+function drawExt(l,r){
+  const nI=nSI()*cur,ref=1200*5,rat=Math.min(1,nI/ref);
+  const coreBoost=ironCore?1:0;
+  const nl=Math.max(3,Math.min(7,Math.round(2+5*rat)+(ironCore?2:0)));
+  const int_=Math.min(1,.3+.7*rat+(ironCore?.25:0));
+  const lw=1+rat+(ironCore?.8:0);
+  const cc=ironCore?[255,160,60]:[255,120,70];
+  const ca=ironCore?[255,190,80]:[255,155,90];
+
+  for(let i=1;i<=nl;i++){
+    const f=i/(nl+1),dy=f*SR*.85;
+    const h=SR*1.1+i*(28+4*rat+(ironCore?4:0)),sp_=18+i*(20+3*rat+(ironCore?5:0));
+    const a=Math.min(1,.2+.55*int_);
+    const col=`rgba(${cc[0]},${cc[1]},${cc[2]},${a})`;
+    const acol=`rgba(${ca[0]},${ca[1]},${ca[2]},${Math.min(1,a+.2)})`;
+    bfLine([r,CY-dy],[r+sp_,CY-h],[l-sp_,CY-h],[l,CY-dy],col,acol,lw);
+    bfLine([r,CY+dy],[r+sp_,CY+h],[l-sp_,CY+h],[l,CY+dy],col,acol,lw);
+  }
+  const a2=.15+.45*int_;
+  X.strokeStyle=`rgba(${cc[0]},${cc[1]},${cc[2]},${a2})`;X.lineWidth=lw;
+  X.beginPath();X.moveTo(r+3,CY);X.lineTo(W-5,CY);X.stroke();
+  arw(Math.min(r+55,W-25),CY,0,`rgba(${ca[0]},${ca[1]},${ca[2]},${a2+.15})`,8);
+  X.beginPath();X.moveTo(5,CY);X.lineTo(l-3,CY);X.stroke();
+  arw(Math.max(l-55,22),CY,0,`rgba(${ca[0]},${ca[1]},${ca[2]},${a2+.15})`,8);
+}
+
+function bfLine(p0,p1,p2,p3,col,acol,lw){
+  X.strokeStyle=col.replace(/[\d.]+\)$/,'.06)');X.lineWidth=lw+4;
+  X.beginPath();X.moveTo(p0[0],p0[1]);X.bezierCurveTo(p1[0],p1[1],p2[0],p2[1],p3[0],p3[1]);X.stroke();
+  X.strokeStyle=col;X.lineWidth=lw;
+  X.beginPath();X.moveTo(p0[0],p0[1]);X.bezierCurveTo(p1[0],p1[1],p2[0],p2[1],p3[0],p3[1]);X.stroke();
+  for(const t of[.2,.5,.8]){const pt=bP(p0,p1,p2,p3,t),tn=bT(p0,p1,p2,p3,t);arw(pt[0],pt[1],Math.atan2(tn[1],tn[0]),acol,6)}
+}
+function bP(a,b,c,d,t){const u=1-t;return[u*u*u*a[0]+3*u*u*t*b[0]+3*u*t*t*c[0]+t*t*t*d[0],u*u*u*a[1]+3*u*u*t*b[1]+3*u*t*t*c[1]+t*t*t*d[1]]}
+function bT(a,b,c,d,t){const u=1-t;return[3*u*u*(b[0]-a[0])+6*u*t*(c[0]-b[0])+3*t*t*(d[0]-c[0]),3*u*u*(b[1]-a[1])+6*u*t*(c[1]-b[1])+3*t*t*(d[1]-c[1])]}
+
+function arw(x,y,ang,col,sz){
+  sz=sz||7;X.fillStyle=col;X.save();X.translate(x,y);X.rotate(ang);
+  X.beginPath();X.moveTo(sz*.55,0);X.lineTo(-sz*.45,-sz*.35);X.lineTo(-sz*.45,sz*.35);X.closePath();
+  X.fill();X.restore();
+}
+
+/* Probe */
+function drawProbe(){
+  const r=13;
+  X.beginPath();X.arc(pX,pY,r+6,0,Math.PI*2);X.fillStyle='rgba(0,255,100,.06)';X.fill();
+  X.beginPath();X.arc(pX,pY,r,0,Math.PI*2);X.fillStyle='rgba(0,80,20,.5)';X.fill();
+  X.strokeStyle='#00ee44';X.lineWidth=2;X.stroke();
+  X.strokeStyle='#00cc44';X.lineWidth=1;
+  X.beginPath();X.moveTo(pX-r+4,pY);X.lineTo(pX+r-4,pY);X.moveTo(pX,pY-r+4);X.lineTo(pX,pY+r-4);X.stroke();
+
+  const b=Bat(pX,pY);
+  if(b.m>1e-15){
+    const ang=Math.atan2(b.y,b.x);
+    const len=Math.max(8,Math.min(42,18+Math.log10(Math.max(1e-12,b.m)*1e7)*6));
+    const ex=pX+len*Math.cos(ang),ey=pY+len*Math.sin(ang);
+    X.strokeStyle='#00ff88';X.lineWidth=2.5;X.beginPath();X.moveTo(pX,pY);X.lineTo(ex,ey);X.stroke();
+    arw(ex,ey,ang,'#00ff88',9);
+    X.fillStyle='#00ff88';X.font='bold italic 11px serif';X.textAlign='left';
+    X.fillText('B⃗',ex+7,ey-5);
+  }
+  X.fillStyle='#00cc44';X.font='9px Arial';X.textAlign='center';
+  X.fillText('PROBE',pX,pY+r+13);
+}
+
+/* HUD */
+function drawHUD(l,r){
+  const b=Bi(),bs=fB(b),n=nSI();
+  /* Formula box */
+  const fBoxH=ironCore?68:52;
+  X.fillStyle='rgba(18,18,8,.75)';X.strokeStyle=ironCore?'#886622':'#554422';X.lineWidth=1;
+  rr2(8,6,268,fBoxH,6);
+  X.fillStyle=ironCore?'#ffcc66':'#ffdd88';X.font='bold 14px Arial';X.textAlign='left';
+  if(ironCore){
+    X.fillText('B = μ₀ × μᵣ × n × I',16,26);
+    X.font='11px Arial';X.fillStyle='#ccbb88';
+    X.fillText(`μᵣ = ${MU_R} (soft iron)`,16,42);
+    X.fillText(`= (4π×10⁻⁷)(${MU_R})(${n})(${cur.toFixed(1)}) = ${bs}`,16,58);
+  } else {
+    X.fillText('B = μ₀ × n × I',16,26);
+    X.font='11px Arial';X.fillStyle='#ccbb88';
+    X.fillText(`= (4π×10⁻⁷)(${n})(${cur.toFixed(1)}) = ${bs}`,16,44);
+  }
+
+  /* Legend */
+  X.fillStyle='rgba(18,18,8,.75)';X.strokeStyle='#333';X.lineWidth=1;
+  rr2(W-185,6,177,44,6);
+  X.font='11px Arial';X.textAlign='left';
+  X.strokeStyle='#55aaff';X.lineWidth=2.5;X.beginPath();X.moveTo(W-178,21);X.lineTo(W-152,21);X.stroke();
+  X.fillStyle='#88ccff';X.fillText('Inside (S → N, uniform)',W-148,25);
+  X.strokeStyle='#ff8844';X.lineWidth=2.5;X.beginPath();X.moveTo(W-178,38);X.lineTo(W-152,38);X.stroke();
+  X.fillStyle='#ffaa77';X.fillText('Outside (like bar magnet)',W-148,42);
+
+  /* Iron core indicator on canvas */
+  if(ironCore){
+    X.fillStyle='rgba(60,40,10,.7)';X.strokeStyle='#aa8833';X.lineWidth=1;
+    rr2(W-185,54,177,22,5);
+    X.fillStyle='#ffcc55';X.font='bold 11px Arial';X.textAlign='center';
+    X.fillText('⚙ IRON CORE INSERTED',W-96,69);
+  }
+
+  /* Bottom note */
+  X.fillStyle='rgba(18,18,8,.6)';X.strokeStyle='rgba(80,80,60,.4)';X.lineWidth=1;
+  rr2(CX-220,H-28,440,22,5);
+  X.fillStyle='#aa9977';X.font='12px Arial';X.textAlign='center';
+  X.fillText('The external field of a solenoid acts just like a bar magnet!',CX,H-13);
+}
+function rr2(x,y,w,h,r){X.beginPath();X.moveTo(x+r,y);X.arcTo(x+w,y,x+w,y+h,r);X.arcTo(x+w,y+h,x,y+h,r);X.arcTo(x,y+h,x,y,r);X.arcTo(x,y,x+w,y,r);X.closePath();X.fill();X.stroke()}
+function fB(b){if(b>=1)return b.toFixed(2)+' T';if(b>=.001)return(b*1e3).toFixed(2)+' mT';if(b>=1e-6)return(b*1e6).toFixed(1)+' μT';return(b*1e9).toFixed(1)+' nT'}
+
+/* UI update */
+function updateUI(){
+  const n=nSI(),b=Bi();
+  document.getElementById('dI').textContent=cur.toFixed(1)+' A';
+  const bp=Bat(pX,pY);
+  document.getElementById('dPB').textContent='|B| = '+fB(bp.m)+(bp.ins?' (inside, uniform)':' (outside)');
+  document.getElementById('dPP').textContent='x = '+((pX-CX)*PX2M*1e3).toFixed(1)+' mm, y = '+((CY-pY)*PX2M*1e3).toFixed(1)+' mm from centre';
+  const coreStr=ironCore?' × μᵣ('+MU_R+')':'';
+  document.getElementById('dInfo').innerHTML=
+    `<b>N</b> = ${tN()} turns &nbsp;<b>n</b> = ${n} m⁻¹<br>`+
+    `<b>I</b> = ${cur.toFixed(1)} A &nbsp;<b>L</b> = ${(seg/200*100).toFixed(1)} cm<br>`+
+    (ironCore?`<span style="color:#ffcc55"><b>μᵣ = ${MU_R}</b> (iron core)</span><br>`:'')+
+    `<span style="color:${ironCore?'#ffcc88':'#aaddff'}"><b>B<sub>in</sub> = ${fB(b)}</b></span>`;
+  document.getElementById('dIron').textContent=ironCore?'Core: ⚙ Inserted (μᵣ = '+MU_R+')':'Core: Not inserted';
+  document.getElementById('dIron').style.color=ironCore?'#ffcc55':'#887755';
+}
+
+/* Events */
+document.getElementById('sI').oninput=function(){cur=+this.value;draw()};
+function togIn(){showIn=!showIn;const b=document.getElementById('bIn');b.className=showIn?'on':'';b.textContent='🔵 Inside '+(showIn?'✓':'✗');draw()}
+function togOut(){showOut=!showOut;const b=document.getElementById('bOut');b.className=showOut?'on':'';b.textContent='🟠 Outside '+(showOut?'✓':'✗');draw()}
+function chgSeg(d){const v=seg+d;if(v>=2&&v<=12){seg=v;draw()}}
+function chgDen(d){const v=cps+d;if(v>=1&&v<=8){cps=v;draw()}}
+function togIron(){
+  ironCore=!ironCore;
+  const b=document.getElementById('bIron');
+  b.className=ironCore?'iron-on':'';
+  b.textContent=ironCore?'🪨 Remove Core':'Insert Core';
+  draw();
+  if(ironCore)animateIron();
+}
+
+/* Sparkle animation when iron core is active */
+let animId=null;
+function animateIron(){
+  if(!ironCore){cancelAnimationFrame(animId);return}
+  draw();
+  animId=requestAnimationFrame(animateIron);
+}
+
+function getM(e){const r=C.getBoundingClientRect();return[(e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height]}
+C.addEventListener('mousedown',function(e){const[mx,my]=getM(e);if(Math.hypot(mx-pX,my-pY)<22){drag=true;C.style.cursor='grabbing'}});
+C.addEventListener('mousemove',function(e){const[mx,my]=getM(e);if(drag){pX=Math.max(14,Math.min(W-14,mx));pY=Math.max(14,Math.min(H-14,my));if(!ironCore)draw()}else{C.style.cursor=Math.hypot(mx-pX,my-pY)<22?'grab':'default'}});
+C.addEventListener('mouseup',()=>{drag=false;C.style.cursor='default'});
+C.addEventListener('mouseleave',()=>{drag=false});
+C.addEventListener('touchstart',function(e){e.preventDefault();const r=C.getBoundingClientRect(),t=e.touches[0];const mx=(t.clientX-r.left)*W/r.width,my=(t.clientY-r.top)*H/r.height;if(Math.hypot(mx-pX,my-pY)<35)drag=true},{passive:false});
+C.addEventListener('touchmove',function(e){e.preventDefault();if(!drag)return;const r=C.getBoundingClientRect(),t=e.touches[0];pX=Math.max(14,Math.min(W-14,(t.clientX-r.left)*W/r.width));pY=Math.max(14,Math.min(H-14,(t.clientY-r.top)*H/r.height));if(!ironCore)draw()},{passive:false});
+C.addEventListener('touchend',()=>{drag=false});
+
+draw();
+</script>
+</body>
+</html>
